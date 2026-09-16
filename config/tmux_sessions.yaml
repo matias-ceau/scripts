@@ -4,12 +4,10 @@ sessions:
     windows:
       - name: footserver
         command: foot -s
-      - name: megacmd
-        command: mega-cmd
       - name: syteminfo
         command: btop
   - name: MUSIC
-    autostart: true
+    autostart: false
     windows:
       - name: cmus
         command: cmus
