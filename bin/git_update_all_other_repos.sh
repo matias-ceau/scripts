@@ -1,19 +1,19 @@
 #!/usr/bin/bash
 
-export SUCCESSES="~/.cache/git-successfull-updates.txt"
-export ERRORS="~/.cache/git-failed-updates.txt"
+export SUCCESSES="/home/matias/.cache/git-successfull-updates.txt"
+export ERRORS="/home/matias/.cache/git-failed-updates.txt"
 
 touch $ERRORS $SUCCESSES
 
 cat > $SUCCESSES << EOF
 ---------------------------------
-       successfully updated:     
+       successfully updated:
 ---------------------------------
 
 EOF
 cat > $ERRORS << EOF
 ---------------------------------
-       failed to update:         
+       failed to update:
 ---------------------------------
 
 EOF
