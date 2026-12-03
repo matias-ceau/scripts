@@ -4,3 +4,4 @@ meta/log/**
 symlink_data.csv
 *.code-workspace
 .venv
+.webui_secret_key
