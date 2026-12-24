@@ -3,5 +3,6 @@ Description=sysdoctor daily health check
 
 [Service]
 Type=oneshot
-ExecStart=%h/.scripts/sysdoctor/sysdoctor.sh --check
-ExecStopPost=/bin/bash -c 'if [ "$SERVICE_RESULT" != "success" ]; then notify-send -u critical "sysdoctor" "One or more checks failed — run: sysdoctor.sh --check"; fi'
+ExecStart=%h/.scripts/sysdoctor/sysdoctor-state.py scan --notify
+# Problems found (1) and failed checks (2) are already notified by the scan itself.
+ExecStopPost=/bin/bash -c 'case "$EXIT_STATUS" in 0|1|2) ;; *) notify-send -u critical "sysdoctor" "The health check itself crashed. See: journalctl --user -u sysdoctor-check" ;; esac'

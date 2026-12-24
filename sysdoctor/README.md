@@ -7,7 +7,7 @@ and re-verifies before reporting success.
 ## Usage
 
 ```
-sysdoctor.sh [--check|--fix] [--json] [--only dns,pipewire,gpg] [-v]
+sysdoctor.sh [--check|--fix] [--json] [--only dns,pipewire,gpg,services] [--target ID] [--all] [-v]
 ```
 
 (Symlinked onto `PATH` as `sysdoctor.sh`, keeping its extension — same convention as every
@@ -17,12 +17,41 @@ other script in this repo's `meta/utils_update_symlinks.sh`.)
 - `--fix` remediates anything unhealthy, then re-verifies. Already-healthy checks are a no-op.
 - `--json` emits one JSON object per check (NDJSON) instead of colorized text.
 - `--only` restricts to a comma-separated subset of checks.
+- Each problem is a *finding* with a stable id (see `--json`). `--fix --target ID` fixes only that one.
+- Ignored findings do not affect the exit code and are skipped by `--fix`; `--all` includes them.
 - Exit code: `0` all healthy, `1` unhealthy (or a `--fix` attempt that didn't fully resolve it),
   `2` a check errored (e.g. a required binary is missing).
 
 Each `checks/sysdoctor-check-*.sh` script implements the same flags and can be run standalone.
 
+## Window, Waybar and ignoring
+
+- `sysdoctor-gui.py`: window listing every check, with Fix, Ignore, Re-check and history.
+- `sysdoctor-state.py scan [--notify]`: runs the checks and stores the results; used by the timer.
+  Notifies only about problems that were not there at the previous scan.
+- `sysdoctor-state.py ignore ID [--days N]` / `unignore ID`: same as the window's Ignore button.
+- `sysdoctor-state.py waybar`: JSON for this module (refreshed by signal after each change):
+
+```jsonc
+"custom/sysdoctor": {
+  "exec": "sysdoctor-state.py waybar",
+  "exec-if": "command -v sysdoctor-state.py",
+  "return-type": "json",
+  "interval": 3600,
+  "signal": 9,
+  "on-click": "sysdoctor-gui.py"
+}
+```
+
+State lives in `~/.local/state/sysdoctor/`. The window has no diagnostic logic: it only renders
+`sysdoctor.sh --json`. It needs `python-gobject`, `gtk4` and `libadwaita` from pacman; every check
+needs `jq`. Without a terminal, fixes that need root ask for the password through polkit.
+
 ## Failure modes
+
+### `services` — failed systemd units
+Lists failed system and user units (except sysdoctor's own). `--fix` never restarts them in bulk:
+choose one with `--target services:<system|user>:<unit>`.
 
 ### `dns` — NetworkManager vs systemd-resolved resolv.conf conflict
 NetworkManager can write `/etc/resolv.conf` directly instead of deferring to
@@ -53,19 +82,18 @@ keyring — a keyring accumulates other people's imported keys, most of which ar
 expired and not yours to renew. `--fix` extends anything expired or expiring within 30 days
 by 1 year via `gpg --quick-set-expire`.
 
-**Non-obvious gpg behavior found while testing this script:** `quick-set-expire`'s trailing
-subkey-fingerprints argument *retargets* the command onto those subkeys instead of also
-covering the primary key — a single call with a trailing `*` only renews subkeys, not the
-primary, even though the primary's own fingerprint is the first argument. Renewing both
-requires two separate calls: one with no subkey argument (primary only), one with a trailing
-`*` (all subkeys). Passing `*` on a key that has no subkeys at all silently no-ops (exit 0,
-nothing changes) rather than erroring.
+**Non-obvious gpg behavior:** `quick-set-expire`'s trailing subkey argument *retargets* the command
+onto those subkeys instead of also covering the primary key, and its `*` shorthand skips subkeys
+that have already expired. Each affected key is therefore renewed by its own fingerprint.
 
 `--fix` never publishes the renewed key to a keyserver — that requires an out-of-band email
 verification step that can't be safely scripted. It prints the `gpg --send-keys` command to
 run by hand afterward.
 
 ## Testing
+
+`uv run --no-project --with pytest pytest tests/` runs the automated suite (fake checks, stubbed
+system commands, isolated GnuPG home). The scripts below exercise the real system.
 
 `tests/test-*.sh` prove each check end-to-end (induce the broken state → check catches it →
 fix resolves it → check confirms healthy). Blast radius differs a lot per check:
@@ -98,9 +126,9 @@ systemctl --user daemon-reload
 systemctl --user enable --now sysdoctor-check.timer
 ```
 
-Runs `sysdoctor.sh --check` daily (`RandomizedDelaySec=30min`, `Persistent=true` so a missed run
-catches up after the machine was off). On failure only, `notify-send` fires a desktop
-notification; on success it's silent. Check status any time with
+Runs `sysdoctor-state.py scan --notify` daily (`RandomizedDelaySec=30min`, `Persistent=true` so a missed run
+catches up after the machine was off). A desktop notification
+names each new problem; otherwise it's silent. Check status any time with
 `systemctl --user status sysdoctor-check.timer` or `journalctl --user -u sysdoctor-check`.
 
 Not enabled automatically by this repo — install it yourself when you're ready.

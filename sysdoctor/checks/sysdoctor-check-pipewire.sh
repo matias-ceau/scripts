@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 #INFO:#@SYS@=2026-08= "detect/fix duplicate PipeWire/WirePlumber autostart units"
+# shellcheck disable=SC2034 # SD_* variables are read by lib/common.sh
 set -euo pipefail
 
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
@@ -44,26 +45,29 @@ stale_desktop_files() {
     sd_emit_lines out
 }
 
-pw_findings() {
-    local unmasked dup_pids stale findings=()
+detect() {
+    local unmasked dup_pids stale x parts=()
+    local why="A second WirePlumber can start with each session and make audio controls hang."
+    local fix="Masks the duplicate autostart units, stops extra WirePlumber processes, removes wrong overrides and restarts audio (1-2 s of silence)."
     mapfile -t unmasked < <(unmasked_units)
     mapfile -t dup_pids < <(duplicate_wireplumber_pids)
     mapfile -t stale < <(stale_desktop_files)
-    [[ ${#unmasked[@]} -eq 0 ]] || findings+=("${#unmasked[@]} autostart unit(s) not masked")
-    [[ ${#dup_pids[@]} -eq 0 ]] || findings+=("${#dup_pids[@]} duplicate wireplumber process(es)")
-    [[ ${#stale[@]} -eq 0 ]] || findings+=("${#stale[@]} stale autostart override(s) using the wrong disable key")
-    printf '%s; ' "${findings[@]}"
+    for x in "${unmasked[@]}"; do
+        sd_finding "pipewire:unmasked:$x" "$x is not masked" "$why" "$fix"
+    done
+    if [[ ${#dup_pids[@]} -gt 0 ]]; then
+        sd_finding "pipewire:duplicate" "${#dup_pids[@]} extra WirePlumber process(es) running" "$why" "$fix"
+    fi
+    for x in "${stale[@]}"; do
+        sd_finding "pipewire:override:$x" "$(basename "$x") uses a key systemd ignores" "$why" "$fix"
+    done
+    [[ ${#unmasked[@]} -eq 0 ]] || parts+=("${#unmasked[@]} autostart unit(s) not masked")
+    [[ ${#dup_pids[@]} -eq 0 ]] || parts+=("${#dup_pids[@]} duplicate wireplumber process(es)")
+    [[ ${#stale[@]} -eq 0 ]] || parts+=("${#stale[@]} stale autostart override(s) using the wrong disable key")
+    [[ ${#parts[@]} -eq 0 ]] || SD_DETAIL=$(printf '%s; ' "${parts[@]}")
 }
 
-pw_healthy() {
-    local unmasked dup_pids stale
-    mapfile -t unmasked < <(unmasked_units)
-    mapfile -t dup_pids < <(duplicate_wireplumber_pids)
-    mapfile -t stale < <(stale_desktop_files)
-    [[ ${#unmasked[@]} -eq 0 && ${#dup_pids[@]} -eq 0 && ${#stale[@]} -eq 0 ]]
-}
-
-pw_remediate() {
+remediate() {
     local unmasked dup_pids stale pid f
     mapfile -t unmasked < <(unmasked_units)
     if [[ ${#unmasked[@]} -gt 0 ]]; then
@@ -91,20 +95,4 @@ pw_remediate() {
 }
 
 command -v systemctl >/dev/null || sd_finish pipewire error "systemctl not found"
-
-if pw_healthy; then
-    sd_finish pipewire healthy "single wireplumber instance, autostart units masked" \
-        "$([[ "$SD_MODE" == fix ]] && echo false || echo null)"
-fi
-
-if [[ "$SD_MODE" == "check" ]]; then
-    sd_finish pipewire unhealthy "$(pw_findings)"
-fi
-
-before="$(pw_findings)"
-pw_remediate
-if pw_healthy; then
-    sd_finish pipewire healthy "remediated: $before" true
-else
-    sd_finish pipewire error "remediation incomplete: $(pw_findings)" false
-fi
+sd_main pipewire "single wireplumber instance, autostart units masked"
