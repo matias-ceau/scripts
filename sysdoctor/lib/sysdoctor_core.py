@@ -236,7 +236,8 @@ def chat_command(check: str, prompt: str) -> list[str]:
     name = f"sysdoctor: {title(check)}"
     # Not the home folder: Claude Code asks whether to trust it every single time.
     # Manual permissions whatever the user's default: one click opens this, and it reads logs.
-    claude = ["claude", "--permission-mode", "manual", "--name", name, prompt]
+    # User settings only: the repo's own settings pre-approve commands such as rm.
+    claude = ["claude", "--permission-mode", "manual", "--setting-sources", "user", "--name", name, prompt]
     return ["kitty", "--class", "sysdoctor-chat", "--title", name, "--directory", str(ROOT.parent), "--", *claude]
 
 

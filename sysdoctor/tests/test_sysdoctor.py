@@ -267,6 +267,7 @@ def test_chat_prompt_for_a_check_that_errored(env: Env) -> None:
 def test_chat_never_bypasses_permissions(env: Env) -> None:
     cmd = core.chat_command("a", "PROMPT")
     assert cmd[cmd.index("--permission-mode") + 1] == "manual"
+    assert cmd[cmd.index("--setting-sources") + 1] == "user"
     assert not any("bypass" in x or "dangerous" in x for x in cmd)
     assert cmd[-1] == "PROMPT"
 
