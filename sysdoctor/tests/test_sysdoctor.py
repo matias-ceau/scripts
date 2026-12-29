@@ -321,6 +321,7 @@ case "$*" in
   *list-units*) [[ -e "$SYSDOCTOR_STATE_DIR/restarted" ]] && echo '[{"unit":"b.service","description":"B"}]' ||
      echo '[{"unit":"a.service","description":"A \\"quoted\\""},{"unit":"b.service","description":"B"}]' ;;
   *restart*a.service) touch "$SYSDOCTOR_STATE_DIR/restarted" ;;
+  *show*NRestarts*) echo 0 ;;
   *show*) echo exit-code ;;
 esac
 """
@@ -341,6 +342,26 @@ def test_services_fix_restarts_only_the_target(env: Env) -> None:
     log = (env.state / "systemctl.log").read_text()
     assert obj["fixed"] is True and obj["status"] == "unhealthy"
     assert "a.service" in log and not any("restart" in x and "b.service" in x for x in log.splitlines())
+
+
+def test_services_fix_is_not_fooled_by_a_crash_loop(env: Env) -> None:
+    # Between two automatic restarts a crashing unit is not listed as failed.
+    env.stub(
+        "systemctl",
+        """
+case "$*" in
+  *restart*) touch "$SYSDOCTOR_STATE_DIR/restarted" ;;
+  *--user*list-units*) echo '[]' ;;
+  *list-units*) [[ -e "$SYSDOCTOR_STATE_DIR/restarted" ]] && echo '[]' || echo '[{"unit":"a.service","description":"A"}]' ;;
+  *show*NRestarts*) echo 2 ;;
+  *show*) echo exit-code ;;
+esac
+""",
+    )
+    env.stub("sudo", '[[ $1 == -n ]] && shift; exec "$@"')
+    _, [obj], _ = env.run("--fix", "--json", "--target", "services:system:a.service", cmd=SERVICES)
+    assert obj["fixed"] is False
+    assert [f["id"] for f in obj["findings"]] == ["services:system:a.service"]
 
 
 def test_services_fix_refuses_unknown_or_missing_target(env: Env) -> None:
