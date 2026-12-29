@@ -30,6 +30,9 @@ Each `checks/sysdoctor-check-*.sh` script implements the same flags and can be r
 - `sysdoctor-state.py scan [--notify]`: runs the checks and stores the results; used by the timer.
   Notifies only about problems that were not there at the previous scan.
 - `sysdoctor-state.py ignore ID [--days N]` / `unignore ID`: same as the window's Ignore button.
+- `sysdoctor-state.py chat CHECK ID`: same as the window's Discuss button. Opens Claude Code in kitty
+  with the problem as context, always asking before each action (`--permission-mode manual`), then
+  runs the check again. Sends the problem's details, and the logs Claude reads, to Anthropic.
 - `sysdoctor-state.py waybar`: JSON for this module (refreshed by signal after each change):
 
 ```jsonc

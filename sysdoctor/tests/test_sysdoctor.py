@@ -247,6 +247,70 @@ def test_view_states(env: Env) -> None:
     assert core.check_state(result("a", "error"), {}) == "error"
 
 
+# --- discuss -----------------------------------------------------------------
+
+
+def test_chat_prompt_holds_the_context(env: Env) -> None:
+    env.check("a", "unhealthy", finding("a:1", detail="the reason", fix="the effects"))
+    core.scan()
+    prompt = core.chat_prompt("a", "a:1", outcome="fix exploded")
+    for part in ("summary a:1", "a:1", "the reason", "the effects", "fix exploded", "unhealthy"):
+        assert part in prompt
+
+
+def test_chat_prompt_for_a_check_that_errored(env: Env) -> None:
+    env.check("a", "error")
+    core.scan()
+    assert "A: d" in core.chat_prompt("a", "a:error")
+
+
+def test_chat_never_bypasses_permissions(env: Env) -> None:
+    cmd = core.chat_command("a", "PROMPT")
+    assert cmd[cmd.index("--permission-mode") + 1] == "manual"
+    assert not any("bypass" in x or "dangerous" in x for x in cmd)
+    assert cmd[-1] == "PROMPT"
+
+
+def test_chat_cli_opens_terminal_then_checks_again(env: Env) -> None:
+    env.check("a", "unhealthy", finding("a:1"))
+    env.check("b", "healthy")
+    core.scan()
+    env.stub("claude", "")
+    env.stub("kitty", 'printf "%s\\n" "$@" > "$SYSDOCTOR_STATE_DIR/kitty.log"')
+    env.check("a", "healthy")
+    code, _, out = env.run("chat", "a", "a:1", "--outcome", "it broke", cmd=ROOT / "sysdoctor-state.py")
+    assert code == 0, out
+    log = (env.state / "kitty.log").read_text()
+    assert "summary a:1" in log and "it broke" in log
+    assert {r["check"]: r["status"] for r in core.load_last()["results"]} == {"a": "healthy", "b": "healthy"}
+
+
+def test_only_one_chat_per_finding(env: Env) -> None:
+    env.check("a", "unhealthy", finding("a:1"))
+    core.scan()
+    env.stub("kitty", 'echo x >> "$SYSDOCTOR_STATE_DIR/kitty.log"; sleep 2')
+    cmd = [str(ROOT / "sysdoctor-state.py"), "chat", "a", "a:1"]
+    codes = [p.wait(20) for p in [subprocess.Popen(cmd) for _ in range(2)]]
+    assert sorted(codes) == [0, 1]
+    assert (env.state / "kitty.log").read_text() == "x\n"
+
+
+def test_chat_cli_rejects_unknown_finding(env: Env) -> None:
+    env.check("a", "healthy")
+    core.scan()
+    env.stub("kitty", 'touch "$SYSDOCTOR_STATE_DIR/kitty.log"')
+    assert env.run("chat", "a", "a:nope", cmd=ROOT / "sysdoctor-state.py")[0] != 0
+    assert not (env.state / "kitty.log").exists()
+
+
+def test_chat_unavailable_without_claude(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", str(env.bin))
+    env.stub("kitty", "")
+    assert core.chat_available() is False
+    env.stub("claude", "")
+    assert core.chat_available() is True
+
+
 # --- real checks, with stubbed system commands -------------------------------
 
 SYSTEMCTL = """

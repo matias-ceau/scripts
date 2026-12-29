@@ -3,6 +3,7 @@
 # pyright: reportMissingImports=false, reportAttributeAccessIssue=false
 """GTK front end. System Python on purpose: PyGObject comes from pacman."""
 
+import subprocess
 import sys
 import threading
 import time
@@ -38,6 +39,7 @@ class Window(Adw.ApplicationWindow):
         self.expanded: set[str] | None = None
         self.focus_finding: str | None = None
         self.rows: dict[str, Adw.ExpanderRow] = {}
+        self.chats: set[str] = set()
         self.group: Adw.PreferencesGroup | None = None
 
         self.subtitle = Adw.WindowTitle(title="sysdoctor")
@@ -132,10 +134,13 @@ class Window(Adw.ApplicationWindow):
         row.add_suffix(again)
         for f in result["findings"]:
             row.add_row(self.finding_row(result["check"], f, ignored))
+        if state == "error":
+            broken = core.active_findings([result], {})[0] | {"detail": "The check could not tell whether all is well."}
+            row.add_row(self.finding_row(result["check"], broken, ignored, ignorable=False))
         row.add_row(self.history_row(result["check"]))
         return row
 
-    def finding_row(self, check: str, f: core.Json, ignored: core.Json) -> Gtk.ListBoxRow:
+    def finding_row(self, check: str, f: core.Json, ignored: core.Json, ignorable: bool = True) -> Gtk.ListBoxRow:
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         for side in ("top", "bottom", "start", "end"):
             getattr(box, f"set_margin_{side}")(12)
@@ -153,7 +158,14 @@ class Window(Adw.ApplicationWindow):
                 button = Gtk.Button(label="Fix…")
                 button.connect("clicked", lambda _b: self.confirm_fix(check, f))
                 buttons.append(button)
-            buttons.append(self.ignore_button(f["id"]))
+            if ignorable:
+                buttons.append(self.ignore_button(f["id"]))
+        if core.chat_available():
+            is_open = f["id"] in self.chats
+            button = Gtk.Button(label="Discussion open" if is_open else "Discuss…", sensitive=not is_open)
+            button.set_tooltip_text("Open Claude Code on this problem. Sends its details to Anthropic.")
+            button.connect("clicked", lambda _b: self.discuss(check, f["id"]))
+            buttons.append(button)
         box.append(buttons)
         return Gtk.ListBoxRow(child=box, activatable=False)
 
@@ -207,6 +219,27 @@ class Window(Adw.ApplicationWindow):
             core.unignore(fid)
         self.render()
 
+    def discuss(self, check: str, fid: str, outcome: str | None = None) -> None:
+        self.chats.add(fid)
+        self.render()
+        # Own scope: the chat and the check that follows must outlive this window.
+        cmd = ["systemd-run", "--user", "--scope", "--collect", "--quiet", "--"]
+        cmd += [str(core.ROOT / "sysdoctor-state.py"), "chat", check, fid]
+        cmd += ["--outcome", outcome] if outcome else []
+
+        def finish(error: str) -> bool:
+            self.chats.discard(fid)
+            self.render()
+            if error:
+                self.message("The discussion did not open", error)
+            return GLib.SOURCE_REMOVE
+
+        def run() -> None:
+            p = subprocess.run(cmd, check=False, stdin=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+            GLib.idle_add(finish, "" if p.returncode == 0 else p.stderr.strip() or f"Exit code {p.returncode}")
+
+        threading.Thread(target=run, daemon=True).start()
+
     def message(self, heading: str, body: str) -> None:
         dialog = Adw.AlertDialog(heading=heading, body=body)
         dialog.add_response("ok", "Close")
@@ -222,13 +255,23 @@ class Window(Adw.ApplicationWindow):
 
         def answered(_d: Adw.AlertDialog, response: str) -> None:
             if response == "fix":
-                self.work(lambda: core.fix(check, f["id"]), self.fixed)
+                self.work(lambda: core.fix(check, f["id"]), lambda outcome: self.fixed(check, f["id"], outcome))
 
         dialog.connect("response", answered)
         dialog.present(self)
 
-    def fixed(self, outcome: core.Json) -> None:
-        self.message("Fixed" if outcome["fixed"] else "Not fixed", outcome["detail"].strip(" ;"))
+    def fixed(self, check: str, fid: str, outcome: core.Json) -> None:
+        detail = outcome["detail"].strip(" ;")
+        if outcome["fixed"]:
+            self.message("Fixed", detail)
+            return
+        dialog = Adw.AlertDialog(heading="Not fixed", body=detail)
+        dialog.add_response("close", "Close")
+        if core.chat_available():
+            dialog.add_response("discuss", "Discuss…")
+        dialog.set_close_response("close")
+        dialog.connect("response", lambda _d, r: self.discuss(check, fid, detail) if r == "discuss" else None)
+        dialog.present(self)
 
 
 class App(Adw.Application):

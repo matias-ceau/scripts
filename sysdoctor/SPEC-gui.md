@@ -25,6 +25,18 @@ no action cannot be acknowledged, so the same alert returns every day and stops 
 - Sent only when a problem is new or changes, not every day.
 - Name the problem, and clicking opens the window on it.
 
+### Discuss (approved 2026-12-29)
+- "Discuss…" on every problem, and in the dialog shown when a fix did not work, opens Claude Code
+  in a kitty window. Its first message holds the finding, what "Fix" would do, the check's recent
+  history and, after a failed fix, the fix output.
+- Claude is asked to find the cause first, present the options, and change nothing unasked.
+- The session always starts with `--permission-mode manual`, whatever the user's default is: it
+  opens with one click, reads logs (untrusted text) and may touch system services.
+- When the chat closes, the check runs again, even if the sysdoctor window was closed meanwhile.
+- It starts in the scripts repo: in the home folder Claude Code asks for trust every time.
+- One chat at a time per finding. The button is hidden if `claude` or `kitty` is missing.
+- Nothing is sent to Anthropic before the button is clicked.
+
 ## Architecture
 
 - The bash checks stay the single source of truth. The GUI contains no diagnostic logic: it

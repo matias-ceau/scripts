@@ -33,6 +33,18 @@ def cmd_scan(notify: bool) -> int:
     return int(bool(core.active_findings(results, core.load_ignored())))
 
 
+def cmd_chat(check: str, fid: str, outcome: str | None) -> int:
+    try:
+        opened = core.chat(check, fid, outcome)
+    except (LookupError, OSError, RuntimeError) as e:
+        print(e, file=sys.stderr)
+        return 2
+    if not opened:
+        print("A discussion about this problem is already open", file=sys.stderr)
+        return 1
+    return 0
+
+
 def cmd_notify(head: str, body: str, fid: str) -> None:
     base = ["notify-send", "-a", "sysdoctor", "-u", "critical", "-A", "default=Open"]
     clicked = subprocess.run([*base, head, body], check=False, capture_output=True, text=True).stdout.strip()
@@ -51,6 +63,10 @@ def main() -> int:
     p.add_argument("--days", type=float, help="only for this many days")
     p = sub.add_parser("unignore", help="alert about a finding again")
     p.add_argument("id")
+    p = sub.add_parser("chat", help="discuss a finding with Claude Code, then check again")
+    p.add_argument("check")
+    p.add_argument("id")
+    p.add_argument("--outcome", help="output of a fix that did not work")
     p = sub.add_parser("_notify")
     for name in ("head", "body", "id"):
         p.add_argument(name)
@@ -65,6 +81,8 @@ def main() -> int:
             core.ignore(a.id, None if a.days is None else time.time() + a.days * 86400)
         case "unignore":
             core.unignore(a.id)
+        case "chat":
+            return cmd_chat(a.check, a.id, a.outcome)
         case "_notify":
             cmd_notify(a.head, a.body, a.id)
     return 0
